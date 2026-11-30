@@ -1,0 +1,18 @@
+{
+  "settings": {
+    "name": "PMT Bounty",
+    "shortName": "PMT Bounty",
+    "season": "IEM Turkish/Kazakh",
+    "location": "Turkestan, Kazakhstan",
+    "prizePool": "20.000₸",
+    "dates": "Jan 7th-Jan 7th, 2027",
+    "formatLabel": "Single elimination Bo3 · Grand final Bo5",
+    "currentMatchday": "Playoffs · Quarter-finals",
+    "totalTeams": 8,
+    "contacts": "+77711566873"
+  },
+  "teams": [],
+  "players": [],
+  "matches": [],
+  "news": []
+}
