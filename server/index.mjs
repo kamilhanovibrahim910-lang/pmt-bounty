@@ -10,18 +10,19 @@ import {
   computeRating21,
 } from './seedData.mjs';
 import { registerGsiRoutes } from './gsiHandler.mjs';
+import { registerFaceitRoutes } from './faceitHandler.mjs';
+import { createStorage } from './storage.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT_DIR, 'data');
-const DATA_FILE = path.join(DATA_DIR, 'tournament.json');
-const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 
 const PORT = Number(process.env.PORT || 3000);
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
+const storage = createStorage({ dataDir: DATA_DIR });
 
 function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
   const hash = crypto.scryptSync(password, salt, 64).toString('hex');
@@ -33,38 +34,26 @@ function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(stored.hash, 'hex'));
 }
 
-function ensureAuthFile() {
-  if (!fs.existsSync(AUTH_FILE)) {
+function readAuth() {
+  return storage.readJson('auth', () => {
     const defaultCreds = hashPassword(process.env.ADMIN_PASSWORD || 'school2026');
-    const authData = {
+    return {
       username: process.env.ADMIN_USER || 'admin',
       ...defaultCreds,
     };
-    fs.writeFileSync(AUTH_FILE, JSON.stringify(authData, null, 2));
-  }
+  });
 }
 
-function readAuth() {
-  ensureAuthFile();
-  return JSON.parse(fs.readFileSync(AUTH_FILE, 'utf-8'));
-}
-
-function ensureDataFile() {
-  if (!fs.existsSync(DATA_FILE)) {
-    const empty = createEmptyTournamentData();
-    fs.writeFileSync(DATA_FILE, JSON.stringify(empty, null, 2));
-  }
+function writeAuth(authData) {
+  storage.writeJson('auth', authData);
 }
 
 function readTournament() {
-  ensureDataFile();
-  return JSON.parse(fs.readFileSync(DATA_FILE, 'utf-8'));
+  return storage.readJson('tournament', () => createEmptyTournamentData());
 }
 
 function writeTournament(data) {
-  const tmp = `${DATA_FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
-  fs.renameSync(tmp, DATA_FILE);
+  storage.writeJson('tournament', data);
 }
 
 // In-memory session tokens (survives reloads on localhost; recreated cleanly)
@@ -159,8 +148,17 @@ app.post('/api/auth/change-password', requireAdmin, (req, res) => {
     return res.status(400).json({ error: 'Новый пароль должен содержать минимум 4 символа' });
   }
   const updated = { username: stored.username, ...hashPassword(newPassword) };
-  fs.writeFileSync(AUTH_FILE, JSON.stringify(updated, null, 2));
+  writeAuth(updated);
   res.json({ ok: true });
+});
+
+// Health Check
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    storage: storage.getMode(),
+    uptime: Math.round(process.uptime()),
+  });
 });
 
 // Public Tournament Read
@@ -426,19 +424,33 @@ app.post('/api/admin/reset', requireAdmin, (req, res) => {
   res.json(fresh);
 });
 
-registerGsiRoutes(app, { readTournament, writeTournament, requireAdmin });
+async function start() {
+  await storage.init();
 
-// Serve built frontend if dist/ exists
-if (fs.existsSync(DIST_DIR)) {
-  app.use(express.static(DIST_DIR));
-  app.get('/{*splat}', (_req, res) => {
-    res.sendFile(path.join(DIST_DIR, 'index.html'));
+  // Prime auth and tournament keys in storage
+  readAuth();
+  readTournament();
+
+  registerGsiRoutes(app, { readTournament, writeTournament, requireAdmin });
+  registerFaceitRoutes(app, { DATA_DIR, storage, readTournament, writeTournament, requireAdmin });
+
+  // Serve built frontend if dist/ exists
+  if (fs.existsSync(DIST_DIR)) {
+    app.use(express.static(DIST_DIR));
+    app.get('/{*splat}', (_req, res) => {
+      res.sendFile(path.join(DIST_DIR, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, () => {
+    const mode = storage.getMode();
+    console.log(
+      `School HLTV server running on http://localhost:${PORT} (storage: ${mode.driver})`
+    );
   });
 }
 
-ensureAuthFile();
-ensureDataFile();
-
-app.listen(PORT, () => {
-  console.log(`School HLTV server running on http://localhost:${PORT}`);
+start().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
 });

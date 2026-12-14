@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ShieldCheck,
@@ -17,6 +17,8 @@ import {
   Radio,
   Download,
   ArrowLeftRight,
+  Copy,
+  Zap,
 } from 'lucide-react';
 import { api, IS_STATIC_MODE } from '../api/client';
 import {
@@ -44,7 +46,7 @@ interface AdminPageProps {
   onAuthChange: (auth: { authenticated: boolean; username: string | null }) => void;
 }
 
-type AdminTab = 'stats' | 'gsi' | 'matches' | 'roster' | 'settings';
+type AdminTab = 'stats' | 'faceit' | 'gsi' | 'matches' | 'roster' | 'settings';
 
 const CS2_MAPS = ['Mirage', 'Inferno', 'Ancient', 'Dust2', 'Nuke', 'Anubis', 'Train'];
 const ROLES: PlayerRole[] = ['AWPer', 'Entry', 'IGL', 'Rifler', 'Lurker'];
@@ -74,6 +76,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [newMapName, setNewMapName] = useState<string>('Mirage');
   const [selectedRoundIdx, setSelectedRoundIdx] = useState<number>(0);
   const [savingMatch, setSavingMatch] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
+  const [lostRoundsInput, setLostRoundsInput] = useState<Record<string, string>>({});
+  const loadedMatchIdRef = useRef<string>('');
+  const lastSettingsJsonRef = useRef<string>('');
 
   // Create Match form
   const [newMatchTeam1, setNewMatchTeam1] = useState(data.teams[0]?.id || 'TBD');
@@ -124,6 +130,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [gsiMatchId, setGsiMatchId] = useState<string>(data.matches[0]?.id || '');
   const [bindSelections, setBindSelections] = useState<Record<string, string>>({});
 
+  // FACEIT API state
+  const [faceitConfig, setFaceitConfig] = useState<Awaited<ReturnType<typeof api.getFaceitConfig>> | null>(null);
+  const [faceitApiKeyInput, setFaceitApiKeyInput] = useState('');
+  const [faceitCompType, setFaceitCompType] = useState<'hub' | 'championship'>('hub');
+  const [faceitCompId, setFaceitCompId] = useState('');
+  const [faceitAutoPoll, setFaceitAutoPoll] = useState(false);
+  const [faceitSyncUrl, setFaceitSyncUrl] = useState('');
+  const [faceitTargetMatchId, setFaceitTargetMatchId] = useState('');
+  const [faceitAutoCreatePlayers, setFaceitAutoCreatePlayers] = useState(true);
+  const [faceitBusy, setFaceitBusy] = useState(false);
+
   const teamMap = useMemo(() => new Map(data.teams.map((t) => [t.id, t])), [data.teams]);
   const playerMap = useMemo(() => new Map(data.players.map((p) => [p.id, p])), [data.players]);
 
@@ -148,17 +165,40 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   }, [data.teams, newPlayerTeamId, newMatchTeam1, newMatchTeam2]);
 
   useEffect(() => {
+    if (!selectedMatchId) {
+      loadedMatchIdRef.current = '';
+      setDraftMatch(null);
+      setIsDirty(false);
+      setLostRoundsInput({});
+      return;
+    }
     const found = data.matches.find((m) => m.id === selectedMatchId);
-    if (found) {
+    if (!found) {
+      loadedMatchIdRef.current = '';
+      setDraftMatch(null);
+      setIsDirty(false);
+      setLostRoundsInput({});
+      return;
+    }
+    const isNewMatchSelection = loadedMatchIdRef.current !== selectedMatchId;
+    if (isNewMatchSelection || !draftMatch) {
+      loadedMatchIdRef.current = selectedMatchId;
       setDraftMatch(JSON.parse(JSON.stringify(found)));
       setSelectedMapIdx(0);
       setSelectedRoundIdx(0);
-    } else {
-      setDraftMatch(null);
+      setIsDirty(false);
+      setLostRoundsInput({});
+      return;
     }
-  }, [selectedMatchId, data.matches]);
+    if (!isDirty && JSON.stringify(found) !== JSON.stringify(draftMatch)) {
+      setDraftMatch(JSON.parse(JSON.stringify(found)));
+    }
+  }, [selectedMatchId, data.matches, draftMatch, isDirty]);
 
   useEffect(() => {
+    const serialized = JSON.stringify(data.settings);
+    if (serialized === lastSettingsJsonRef.current) return;
+    lastSettingsJsonRef.current = serialized;
     setSettingsName(data.settings.name);
     setSettingsMatchday(data.settings.currentMatchday);
     setSettingsDates(data.settings.dates);
@@ -189,6 +229,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     };
   }, [isAdmin, activeTab]);
 
+  useEffect(() => {
+    if (!isAdmin || activeTab !== 'faceit' || IS_STATIC_MODE) return;
+    let cancelled = false;
+    api
+      .getFaceitConfig()
+      .then((cfg) => {
+        if (cancelled) return;
+        setFaceitConfig(cfg);
+        setFaceitCompType(cfg.competitionType);
+        setFaceitCompId(cfg.competitionId);
+        setFaceitAutoPoll(cfg.autoPollEnabled);
+      })
+      .catch(() => {
+        // ignore transient error
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, activeTab]);
+
   const notify = (type: 'ok' | 'err', text: string) => {
     setStatusMsg({ type, text });
   };
@@ -214,6 +274,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   };
 
   // --- Match & Round Editor Helpers ---
+  const updateDraft = (next: Match) => {
+    setDraftMatch(next);
+    setIsDirty(true);
+  };
+
   const buildDefaultPlayerStats = (t1Id: string, t2Id: string): PlayerMapStat[] => {
     const roster = data.players.filter((p) => p.teamId === t1Id || p.teamId === t2Id);
     return roster.map((p) => ({
@@ -245,15 +310,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       playerStats: buildDefaultPlayerStats(draftMatch.team1Id, draftMatch.team2Id),
     };
     const updated = { ...draftMatch, maps: [...draftMatch.maps, newMap] };
-    setDraftMatch(updated);
+    updateDraft(updated);
     setSelectedMapIdx(updated.maps.length - 1);
     setSelectedRoundIdx(0);
+    notify('ok', `Карта ${newMapName} добавлена — нажмите «Сохранить изменения»`);
   };
 
   const handleRemoveMap = (idx: number) => {
     if (!draftMatch) return;
     const maps = draftMatch.maps.filter((_, i) => i !== idx);
-    setDraftMatch({ ...draftMatch, maps });
+    updateDraft({ ...draftMatch, maps });
     setSelectedMapIdx(Math.max(0, idx - 1));
   };
 
@@ -291,7 +357,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const nextMaps = draftMatch.maps.map((m, idx) =>
       idx === selectedMapIdx ? { ...m, rounds: nextRounds } : m
     );
-    setDraftMatch({ ...draftMatch, maps: nextMaps });
+    updateDraft({ ...draftMatch, maps: nextMaps });
     setSelectedRoundIdx(nextRounds.length - 1);
   };
 
@@ -306,7 +372,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const nextMaps = draftMatch.maps.map((m, idx) =>
       idx === selectedMapIdx ? { ...m, rounds: nextRounds } : m
     );
-    setDraftMatch({ ...draftMatch, maps: nextMaps });
+    updateDraft({ ...draftMatch, maps: nextMaps });
   };
 
   const updateRoundPlayerEvent = (
@@ -341,7 +407,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const nextMaps = draftMatch.maps.map((m, idx) =>
       idx === selectedMapIdx ? { ...m, rounds: nextRounds } : m
     );
-    setDraftMatch({ ...draftMatch, maps: nextMaps });
+    updateDraft({ ...draftMatch, maps: nextMaps });
     setSelectedRoundIdx(Math.max(0, nextRounds.length - 1));
   };
 
@@ -445,12 +511,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       else if (m.team2Score > m.team1Score) m2Won++;
     });
 
-    setDraftMatch({
+    updateDraft({
       ...draftMatch,
       team1MapsWon: m1Won,
       team2MapsWon: m2Won,
       maps: nextMaps,
     });
+    setLostRoundsInput({});
     notify('ok', 'Статистика игроков, раунды выбывания, счёт и Rating 2.1 синхронизированы!');
   };
 
@@ -504,7 +571,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const nextMaps = draftMatch.maps.map((m, idx) =>
       idx === selectedMapIdx ? { ...m, playerStats: nextStats } : m
     );
-    setDraftMatch({ ...draftMatch, maps: nextMaps });
+    updateDraft({ ...draftMatch, maps: nextMaps });
   };
 
   const handleSaveMatch = async () => {
@@ -512,6 +579,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     setSavingMatch(true);
     try {
       await api.updateMatch(draftMatch.id, draftMatch);
+      setIsDirty(false);
+      setLostRoundsInput({});
       await onRefresh();
       notify('ok', 'Матч и по-раундовая статистика сохранены на сервере!');
     } catch (err) {
@@ -776,6 +845,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('faceit')}
+            className={`btn-press px-3 py-1.5 rounded-[3px] text-xs font-bold border flex items-center gap-1.5 ${
+              activeTab === 'faceit'
+                ? 'bg-[#e08a2e] border-[#f5b963] text-[#14181c]'
+                : 'bg-[#1e2328] border-[#363d45] text-[#f0a24b] hover:border-[#e08a2e]'
+            }`}
+          >
+            <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+            FACEIT API
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('gsi')}
             className={`btn-press px-3 py-1.5 rounded-[3px] text-xs font-bold border flex items-center gap-1.5 ${
               activeTab === 'gsi'
@@ -891,6 +972,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
               {draftMatch && (
                 <div className="flex flex-wrap items-center gap-2">
+                  {isDirty && (
+                    <span className="px-2.5 py-1 rounded-[3px] bg-[#e08a2e]/20 border border-[#e08a2e]/60 text-[#f5b963] text-[11px] font-bold">
+                      Есть несохранённые изменения
+                    </span>
+                  )}
                   <Link
                     to={`/matches/${draftMatch.id}`}
                     className="px-3 py-2 rounded-[3px] bg-[#1e2328] border border-[#363d45] text-xs font-bold text-[#5c9ce6] hover:border-[#5c9ce6] inline-flex items-center gap-1.5"
@@ -920,7 +1006,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <select
                     value={draftMatch.status}
                     onChange={(e) =>
-                      setDraftMatch({ ...draftMatch, status: e.target.value as MatchStatus })
+                      updateDraft({ ...draftMatch, status: e.target.value as MatchStatus })
                     }
                     className="w-full px-2.5 py-1.5 rounded-[3px] bg-[#1b1f23] border border-[#363d45] text-base sm:text-xs text-white"
                   >
@@ -939,7 +1025,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     max={5}
                     value={draftMatch.team1MapsWon}
                     onChange={(e) =>
-                      setDraftMatch({ ...draftMatch, team1MapsWon: Number(e.target.value) })
+                      updateDraft({ ...draftMatch, team1MapsWon: Number(e.target.value) })
                     }
                     className="w-full px-2.5 py-1.5 rounded-[3px] bg-[#1b1f23] border border-[#363d45] text-base sm:text-xs text-white tabular-nums"
                   />
@@ -954,7 +1040,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     max={5}
                     value={draftMatch.team2MapsWon}
                     onChange={(e) =>
-                      setDraftMatch({ ...draftMatch, team2MapsWon: Number(e.target.value) })
+                      updateDraft({ ...draftMatch, team2MapsWon: Number(e.target.value) })
                     }
                     className="w-full px-2.5 py-1.5 rounded-[3px] bg-[#1b1f23] border border-[#363d45] text-base sm:text-xs text-white tabular-nums"
                   />
@@ -966,7 +1052,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <input
                     type="text"
                     value={draftMatch.headline || ''}
-                    onChange={(e) => setDraftMatch({ ...draftMatch, headline: e.target.value })}
+                    onChange={(e) => updateDraft({ ...draftMatch, headline: e.target.value })}
                     placeholder="Напр.: Победа в овертайме"
                     className="w-full px-2.5 py-1.5 rounded-[3px] bg-[#1b1f23] border border-[#363d45] text-base sm:text-xs text-white"
                   />
@@ -1058,7 +1144,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                   ? { ...m, team1Score: Number(e.target.value) }
                                   : m
                               );
-                              setDraftMatch({ ...draftMatch, maps: nextMaps });
+                              updateDraft({ ...draftMatch, maps: nextMaps });
                             }}
                             className="w-full px-2.5 py-1.5 rounded bg-[#262b30] border border-[#3c4550] text-base sm:text-xs text-white tabular-nums"
                           />
@@ -1078,7 +1164,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                   ? { ...m, team2Score: Number(e.target.value) }
                                   : m
                               );
-                              setDraftMatch({ ...draftMatch, maps: nextMaps });
+                              updateDraft({ ...draftMatch, maps: nextMaps });
                             }}
                             className="w-full px-2.5 py-1.5 rounded bg-[#262b30] border border-[#3c4550] text-base sm:text-xs text-white tabular-nums"
                           />
@@ -1095,7 +1181,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                   ? { ...m, team1FirstHalfSide: e.target.value as Side }
                                   : m
                               );
-                              setDraftMatch({ ...draftMatch, maps: nextMaps });
+                              updateDraft({ ...draftMatch, maps: nextMaps });
                             }}
                             className="w-full px-2.5 py-1.5 rounded bg-[#262b30] border border-[#3c4550] text-base sm:text-xs text-white"
                           >
@@ -1237,9 +1323,21 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                       >
                                         <div className="text-xs font-bold text-white flex items-center gap-1.5 mb-1">
                                           <TeamCrest team={teamObj} size={15} />
-                                          {teamObj?.name}
+                                          {teamObj?.name || 'TBD'}
                                         </div>
-                                        {roster.map((pl) => {
+                                        {roster.length === 0 ? (
+                                          <div className="p-2 rounded bg-[#24292e] text-[11px] text-[#9aa5b1] flex items-center justify-between gap-2">
+                                            <span>В команде нет игроков.</span>
+                                            <button
+                                              type="button"
+                                              onClick={() => setActiveTab('roster')}
+                                              className="text-[#5c9ce6] font-bold hover:underline shrink-0"
+                                            >
+                                              Добавить игроков →
+                                            </button>
+                                          </div>
+                                        ) : (
+                                          roster.map((pl) => {
                                           const ev = activeRound.playerEvents.find(
                                             (x) => x.playerId === pl.id
                                           ) || {
@@ -1312,7 +1410,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                               </div>
                                             </div>
                                           );
-                                        })}
+                                        })
+                                        )}
                                       </div>
                                     );
                                   })}
@@ -1349,13 +1448,29 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-[#313840]">
-                              {data.players
-                                .filter(
+                              {(() => {
+                                const matchPlayers = data.players.filter(
                                   (p) =>
                                     p.teamId === draftMatch.team1Id ||
                                     p.teamId === draftMatch.team2Id
-                                )
-                                .map((pl) => {
+                                );
+                                if (matchPlayers.length === 0) {
+                                  return (
+                                    <tr className="bg-[#23282e]">
+                                      <td colSpan={9} className="py-4 px-3 text-center text-xs text-[#9aa5b1]">
+                                        У команд этого матча ещё нет зарегистрированных игроков.{' '}
+                                        <button
+                                          type="button"
+                                          onClick={() => setActiveTab('roster')}
+                                          className="text-[#5c9ce6] font-bold hover:underline"
+                                        >
+                                          Перейти во вкладку «Команды и игроки»
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  );
+                                }
+                                return matchPlayers.map((pl) => {
                                   const st = activeMap.playerStats.find(
                                     (s) => s.playerId === pl.id
                                   ) || {
@@ -1374,6 +1489,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                     rating: 1.0,
                                   };
                                   const tm = teamMap.get(pl.teamId);
+                                  const lrKey = `${activeMap.id}:${pl.id}`;
                                   return (
                                     <tr key={pl.id} className="bg-[#23282e]">
                                       <td className="py-1.5 px-2.5 whitespace-nowrap">
@@ -1402,10 +1518,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                       <td className="py-1.5 px-2">
                                         <input
                                           type="text"
-                                          value={st.lostRounds.join(', ')}
+                                          value={lostRoundsInput[lrKey] ?? st.lostRounds.join(', ')}
                                           onChange={(e) => {
-                                            const parsed = e.target.value
-                                              .split(',')
+                                            const raw = e.target.value;
+                                            setLostRoundsInput((prev) => ({
+                                              ...prev,
+                                              [lrKey]: raw,
+                                            }));
+                                            const parsed = raw
+                                              .split(/[,\s]+/)
                                               .map((s) => Number(s.trim()))
                                               .filter((n) => Number.isInteger(n) && n > 0);
                                             updateMapPlayerStat(pl.id, { lostRounds: parsed });
@@ -1431,7 +1552,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                       </td>
                                     </tr>
                                   );
-                                })}
+                                });
+                              })()}
                             </tbody>
                           </table>
                         </div>
@@ -2523,6 +2645,360 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB: FACEIT DATA API v4 + WEBHOOKS */}
+      {activeTab === 'faceit' && (
+        <div className="space-y-4">
+          {IS_STATIC_MODE && (
+            <div className="hltv-box p-4 border-[#e08a2e]/60 bg-[#28231d] text-xs text-[#f5d0a9]">
+              <strong>Режим GitHub Pages (статический сайт):</strong> запросы к FACEIT API и вебхуки требуют запущенного Node.js-сервера (<code className="text-white">node server/index.mjs</code> на локалхосте, Railway или VPS).
+            </div>
+          )}
+
+          <section className="hltv-box overflow-hidden">
+            <div className="hltv-box-header">
+              <span className="flex items-center gap-1.5">
+                <Zap className="w-3.5 h-3.5 text-[#e08a2e]" aria-hidden="true" />
+                Интеграция с FACEIT Data API v4 и Webhooks
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded text-[10px] font-bold normal-case ${
+                  faceitConfig?.hasApiKey
+                    ? 'bg-[#4ba83b]/20 text-[#67bd57]'
+                    : 'bg-[#333c46] text-[#9aa5b1]'
+                }`}
+              >
+                {faceitConfig?.hasApiKey
+                  ? `API Key сохранён (${faceitConfig.apiKeyMasked}) · Синхронизировано: ${faceitConfig.syncedCount}`
+                  : 'API Key не задан'}
+              </span>
+            </div>
+
+            <div className="p-4 grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+              {/* Settings & Auto-Polling */}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setFaceitBusy(true);
+                  try {
+                    const updated = await api.updateFaceitConfig({
+                      apiKey: faceitApiKeyInput.trim() || undefined,
+                      competitionType: faceitCompType,
+                      competitionId: faceitCompId,
+                      autoPollEnabled: faceitAutoPoll,
+                    });
+                    setFaceitConfig(updated);
+                    setFaceitApiKeyInput('');
+                    notify('ok', 'Настройки FACEIT API сохранены');
+                  } catch (err) {
+                    notify('err', err instanceof Error ? err.message : 'Ошибка сохранения FACEIT');
+                  } finally {
+                    setFaceitBusy(false);
+                  }
+                }}
+                className="space-y-3 bg-[#1b1f23] border border-[#363d45] rounded-[3px] p-3.5"
+              >
+                <div className="font-extrabold text-white uppercase tracking-wide text-[11px]">
+                  1. Ключ API и авто-проверка Hub / Tournament
+                </div>
+
+                <ol className="list-decimal list-inside space-y-1 text-[11px] text-[#9aa5b1] leading-relaxed">
+                  <li>
+                    Зайдите на <strong className="text-[#cfd6de]">developers.faceit.com</strong> →{' '}
+                    <strong className="text-[#cfd6de]">App Studio</strong> → создайте приложение и скопируйте{' '}
+                    <strong className="text-white">Server-Side API Key</strong> (бесплатно).
+                  </li>
+                  <li>
+                    Вставьте ключ ниже. Для полного автомата на локалхосте укажите ID вашего FACEIT Hub/Championship и включите авто-опрос каждые 60 сек.
+                  </li>
+                </ol>
+
+                <div>
+                  <label className="block font-bold text-[#cfd6de] mb-1">
+                    FACEIT Server-Side API Key
+                  </label>
+                  <input
+                    type="password"
+                    value={faceitApiKeyInput}
+                    onChange={(e) => setFaceitApiKeyInput(e.target.value)}
+                    placeholder={
+                      faceitConfig?.hasApiKey
+                        ? `Сохранён (${faceitConfig.apiKeyMasked}) — введите новый чтобы заменить`
+                        : 'Вставьте Bearer API Key с developers.faceit.com'
+                    }
+                    className="w-full px-2.5 py-2 rounded bg-[#262b30] border border-[#3c4550] text-base sm:text-xs text-white"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-bold text-[#cfd6de] mb-1">Тип турнира FACEIT</label>
+                    <select
+                      value={faceitCompType}
+                      onChange={(e) =>
+                        setFaceitCompType(e.target.value as 'hub' | 'championship')
+                      }
+                      className="w-full px-2.5 py-2 rounded bg-[#262b30] border border-[#3c4550] text-base sm:text-xs text-white"
+                    >
+                      <option value="hub">Hub (Хаб)</option>
+                      <option value="championship">Championship (Турнир)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold text-[#cfd6de] mb-1">
+                      ID Хаба / Турнира
+                    </label>
+                    <input
+                      type="text"
+                      value={faceitCompId}
+                      onChange={(e) => setFaceitCompId(e.target.value)}
+                      placeholder="Напр.: 7c1a...-..."
+                      className="w-full px-2.5 py-2 rounded bg-[#262b30] border border-[#3c4550] text-base sm:text-xs text-white"
+                    />
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-[#cfd6de] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={faceitAutoPoll}
+                    onChange={(e) => setFaceitAutoPoll(e.target.checked)}
+                  />
+                  <span>Авто-проверка завершённых матчей каждые 60 сек</span>
+                </label>
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={faceitBusy || IS_STATIC_MODE}
+                    className="btn-press px-3 py-1.5 rounded bg-[#4a88c7] text-white font-bold disabled:opacity-50"
+                  >
+                    Сохранить настройки FACEIT
+                  </button>
+                  <button
+                    type="button"
+                    disabled={faceitBusy || IS_STATIC_MODE || !faceitConfig?.hasApiKey || !faceitCompId}
+                    onClick={async () => {
+                      setFaceitBusy(true);
+                      try {
+                        const res = await api.pollFaceitNow();
+                        const cfg = await api.getFaceitConfig();
+                        setFaceitConfig(cfg);
+                        await onRefresh();
+                        notify(
+                          'ok',
+                          `Проверка FACEIT завершена: загружено новых матчей — ${res.importedCount}`
+                        );
+                      } catch (err) {
+                        notify('err', err instanceof Error ? err.message : 'Ошибка опроса FACEIT');
+                      } finally {
+                        setFaceitBusy(false);
+                      }
+                    }}
+                    className="btn-press px-3 py-1.5 rounded bg-[#262b30] border border-[#3c4550] hover:border-[#5c9ce6] text-[#cfd6de] font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    Проверить хаб/турнир сейчас
+                  </button>
+                </div>
+
+                {faceitConfig?.webhookUrl && (
+                  <div className="pt-3 border-t border-[#313840] space-y-1.5">
+                    <label className="block text-[11px] font-bold text-[#9aa5b1]">
+                      Webhook URL (для FACEIT App Studio → событие{' '}
+                      <code className="text-[#87b9f0]">match_status_finished</code> на публичном сервере):
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={faceitConfig.webhookUrl}
+                        className="flex-1 px-2.5 py-1.5 rounded bg-[#262b30] border border-[#363d45] text-[11px] text-[#cfd6de]"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(faceitConfig.webhookUrl);
+                          notify('ok', 'Webhook URL скопирован в буфер обмена');
+                        }}
+                        className="px-2.5 py-1.5 rounded bg-[#262b30] border border-[#3c4550] text-[#cfd6de] hover:text-white inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                        Копировать
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </form>
+
+              {/* Manual Match Sync by URL or ID */}
+              <div className="space-y-3 bg-[#1b1f23] border border-[#363d45] rounded-[3px] p-3.5">
+                <div className="font-extrabold text-white uppercase tracking-wide text-[11px]">
+                  2. Быстрый импорт матча по ссылке FACEIT
+                </div>
+                <p className="text-[11px] text-[#9aa5b1] leading-relaxed">
+                  Вставьте ссылку на комнату матча FACEIT (или ID вида{' '}
+                  <code className="text-[#87b9f0]">1-...</code>) — сервер сам заберёт счёт карт, киллы, смерти, ассисты, HS%, ADR и посчитает Rating 2.1.
+                </p>
+
+                <div>
+                  <label className="block font-bold text-[#cfd6de] mb-1">
+                    Ссылка на матч FACEIT или Match ID
+                  </label>
+                  <input
+                    type="text"
+                    value={faceitSyncUrl}
+                    onChange={(e) => setFaceitSyncUrl(e.target.value)}
+                    placeholder="https://www.faceit.com/en/cs2/room/1-..."
+                    className="w-full px-2.5 py-2 rounded bg-[#262b30] border border-[#3c4550] text-base sm:text-xs text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#cfd6de] mb-1">
+                    В какой матч на сайте записать статистику
+                  </label>
+                  <select
+                    value={faceitTargetMatchId}
+                    onChange={(e) => setFaceitTargetMatchId(e.target.value)}
+                    className="w-full px-2.5 py-2 rounded bg-[#262b30] border border-[#3c4550] text-base sm:text-xs text-white"
+                  >
+                    <option value="">Авто-подбор по командам (или создать новый матч)</option>
+                    {data.matches.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        [{formatStageRu(m.stage)}] {teamMap.get(m.team1Id)?.name || 'TBD'} vs{' '}
+                        {teamMap.get(m.team2Id)?.name || 'TBD'} ({m.status})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-[#cfd6de] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={faceitAutoCreatePlayers}
+                    onChange={(e) => setFaceitAutoCreatePlayers(e.target.checked)}
+                  />
+                  <span>Автоматически добавлять новых игроков в состав команды</span>
+                </label>
+
+                <button
+                  type="button"
+                  disabled={faceitBusy || IS_STATIC_MODE || !faceitSyncUrl.trim()}
+                  onClick={async () => {
+                    setFaceitBusy(true);
+                    try {
+                      const res = await api.syncFaceitMatch({
+                        matchUrlOrId: faceitSyncUrl,
+                        targetMatchId: faceitTargetMatchId || undefined,
+                        autoCreatePlayers: faceitAutoCreatePlayers,
+                      });
+                      const cfg = await api.getFaceitConfig();
+                      setFaceitConfig(cfg);
+                      await onRefresh();
+                      setSelectedMatchId(res.match.id);
+                      setFaceitSyncUrl('');
+                      notify(
+                        'ok',
+                        res.pendingStats
+                          ? 'Матч FACEIT привязан — статистика появится сразу после окончания карты'
+                          : `Готово! Загружено карт: ${res.mapsCount}, записей игроков: ${res.playersCount}`
+                      );
+                    } catch (err) {
+                      notify('err', err instanceof Error ? err.message : 'Ошибка импорта матча');
+                    } finally {
+                      setFaceitBusy(false);
+                    }
+                  }}
+                  className="btn-press w-full py-2 px-3 rounded bg-[#e08a2e] hover:bg-[#f0a24b] text-[#14181c] font-extrabold disabled:opacity-50"
+                >
+                  {faceitBusy ? 'Загрузка с FACEIT...' : 'Загрузить статистику с FACEIT'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={faceitBusy || IS_STATIC_MODE}
+                  onClick={async () => {
+                    setFaceitBusy(true);
+                    try {
+                      const res = await api.testFaceitSync(faceitTargetMatchId || undefined);
+                      const cfg = await api.getFaceitConfig();
+                      setFaceitConfig(cfg);
+                      await onRefresh();
+                      setSelectedMatchId(res.match.id);
+                      notify(
+                        'ok',
+                        `Тестовый матч FACEIT импортирован: карт ${res.mapsCount}, записей игроков ${res.playersCount}`
+                      );
+                    } catch (err) {
+                      notify('err', err instanceof Error ? err.message : 'Ошибка теста FACEIT');
+                    } finally {
+                      setFaceitBusy(false);
+                    }
+                  }}
+                  className="btn-press w-full py-2 px-3 rounded bg-[#262b30] border border-[#3c4550] hover:border-[#5c9ce6] text-[#cfd6de] font-bold disabled:opacity-50"
+                >
+                  Тест: симулировать завершённый матч FACEIT
+                </button>
+
+                {faceitConfig?.lastError && (
+                  <div className="p-2 rounded bg-[#d94f4f]/15 border border-[#d94f4f]/60 text-[11px] text-[#f28b8b]">
+                    Последняя ошибка: {faceitConfig.lastError}
+                  </div>
+                )}
+
+                {faceitConfig?.lastSyncAt && (
+                  <div className="text-[11px] text-[#9aa5b1]">
+                    Последняя синхронизация:{' '}
+                    <span className="text-white tabular-nums">
+                      {new Date(faceitConfig.lastSyncAt).toLocaleString('ru-RU')}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* FACEIT Sync Log */}
+          <section className="hltv-box overflow-hidden">
+            <div className="hltv-box-header">
+              <span>Журнал синхронизаций FACEIT ({faceitConfig?.recentEvents.length || 0})</span>
+            </div>
+            {!faceitConfig || faceitConfig.recentEvents.length === 0 ? (
+              <div className="p-4 text-xs text-[#9aa5b1]">
+                Событий синхронизации FACEIT пока нет.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#313840] text-xs">
+                {faceitConfig.recentEvents.map((ev, idx) => (
+                  <div
+                    key={idx}
+                    className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="px-1.5 py-0.5 rounded bg-[#1e2328] border border-[#363d45] text-[10px] font-bold text-[#f0a24b] shrink-0">
+                        {ev.type}
+                      </span>
+                      <span className="text-[#e4e8ec] truncate">{ev.message}</span>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0 tabular-nums text-[11px] text-[#7e8b99]">
+                      {ev.matchId && (
+                        <Link
+                          to={`/matches/${ev.matchId}`}
+                          className="text-[#5c9ce6] hover:underline font-bold"
+                        >
+                          Открыть матч
+                        </Link>
+                      )}
+                      <span>{new Date(ev.at).toLocaleString('ru-RU')}</span>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </section>

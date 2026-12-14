@@ -40,6 +40,7 @@ export interface Player {
   age: number;
   jerseyNumber: number;
   steamId?: string;
+  faceitNickname?: string;
 }
 
 export interface RoundPlayerStat {
@@ -104,6 +105,7 @@ export interface Match {
   maps: MatchMap[];
   headline?: string;
   streams?: string;
+  faceitMatchId?: string;
 }
 
 export interface NewsItem {

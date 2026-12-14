@@ -1,5 +1,5 @@
-import React, { Component, useCallback, useEffect, useState } from 'react';
-import { BrowserRouter, HashRouter, Route, Routes } from 'react-router-dom';
+import React, { Component, useCallback, useEffect, useRef, useState } from 'react';
+import { BrowserRouter, HashRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { api, IS_STATIC_MODE } from './api/client';
 import { TournamentData } from './types';
 import { Layout } from './components/Layout';
@@ -47,16 +47,75 @@ class ErrorBoundary extends Component<
   }
 }
 
+interface AppShellProps {
+  data: TournamentData;
+  isAdmin: boolean;
+  adminUsername: string | null;
+  onRefresh: () => Promise<void>;
+  onAuthChange: (auth: { authenticated: boolean; username: string | null }) => void;
+}
+
+const AppShell: React.FC<AppShellProps> = ({
+  data,
+  isAdmin,
+  adminUsername,
+  onRefresh,
+  onAuthChange,
+}) => {
+  const location = useLocation();
+
+  useEffect(() => {
+    if (IS_STATIC_MODE || location.pathname.startsWith('/admin')) return;
+    const timer = setInterval(() => {
+      onRefresh();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [location.pathname, onRefresh]);
+
+  return (
+    <Layout data={data} isAdmin={isAdmin} adminUsername={adminUsername}>
+      <Routes>
+        <Route path="/" element={<HomePage data={data} />} />
+        <Route path="/matches" element={<MatchesPage data={data} mode="matches" />} />
+        <Route path="/results" element={<MatchesPage data={data} mode="results" />} />
+        <Route path="/matches/:id" element={<MatchPage data={data} />} />
+        <Route path="/tournament" element={<TournamentPage data={data} />} />
+        <Route path="/stats" element={<StatsPage data={data} />} />
+        <Route path="/players/:id" element={<PlayerPage data={data} />} />
+        <Route path="/teams" element={<TeamsPage data={data} />} />
+        <Route path="/teams/:id" element={<TeamDetailPage data={data} />} />
+        <Route
+          path="/admin"
+          element={
+            <AdminPage
+              data={data}
+              isAdmin={isAdmin}
+              adminUsername={adminUsername}
+              onRefresh={onRefresh}
+              onAuthChange={onAuthChange}
+            />
+          }
+        />
+      </Routes>
+    </Layout>
+  );
+};
+
 export function App() {
   const [data, setData] = useState<TournamentData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminUsername, setAdminUsername] = useState<string | null>(null);
+  const lastTournamentJsonRef = useRef<string>('');
 
   const loadAll = useCallback(async () => {
     try {
       const [tournament, auth] = await Promise.all([api.getTournament(), api.getAuthMe()]);
-      setData(tournament);
+      const serialized = JSON.stringify(tournament);
+      if (serialized !== lastTournamentJsonRef.current) {
+        lastTournamentJsonRef.current = serialized;
+        setData(tournament);
+      }
       setIsAdmin(auth.authenticated);
       setAdminUsername(auth.username);
       setError(null);
@@ -67,11 +126,6 @@ export function App() {
 
   useEffect(() => {
     loadAll();
-    if (IS_STATIC_MODE) return;
-    const timer = setInterval(() => {
-      loadAll();
-    }, 5000);
-    return () => clearInterval(timer);
   }, [loadAll]);
 
   if (error) {
@@ -105,34 +159,16 @@ export function App() {
   return (
     <ErrorBoundary>
       <Router>
-        <Layout data={data} isAdmin={isAdmin} adminUsername={adminUsername}>
-          <Routes>
-            <Route path="/" element={<HomePage data={data} />} />
-            <Route path="/matches" element={<MatchesPage data={data} mode="matches" />} />
-            <Route path="/results" element={<MatchesPage data={data} mode="results" />} />
-            <Route path="/matches/:id" element={<MatchPage data={data} />} />
-            <Route path="/tournament" element={<TournamentPage data={data} />} />
-            <Route path="/stats" element={<StatsPage data={data} />} />
-            <Route path="/players/:id" element={<PlayerPage data={data} />} />
-            <Route path="/teams" element={<TeamsPage data={data} />} />
-            <Route path="/teams/:id" element={<TeamDetailPage data={data} />} />
-            <Route
-              path="/admin"
-              element={
-                <AdminPage
-                  data={data}
-                  isAdmin={isAdmin}
-                  adminUsername={adminUsername}
-                  onRefresh={loadAll}
-                  onAuthChange={(auth) => {
-                    setIsAdmin(auth.authenticated);
-                    setAdminUsername(auth.username);
-                  }}
-                />
-              }
-            />
-          </Routes>
-        </Layout>
+        <AppShell
+          data={data}
+          isAdmin={isAdmin}
+          adminUsername={adminUsername}
+          onRefresh={loadAll}
+          onAuthChange={(auth) => {
+            setIsAdmin(auth.authenticated);
+            setAdminUsername(auth.username);
+          }}
+        />
       </Router>
     </ErrorBoundary>
   );

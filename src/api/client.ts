@@ -420,4 +420,75 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
+
+  getFaceitConfig: () =>
+    request<{
+      hasApiKey: boolean;
+      apiKeyMasked: string;
+      webhookSecret: string;
+      webhookUrl: string;
+      competitionType: 'hub' | 'championship';
+      competitionId: string;
+      autoPollEnabled: boolean;
+      lastSyncAt: string | null;
+      lastError: string | null;
+      syncedCount: number;
+      recentEvents: { at: string; type: string; matchId?: string; message: string }[];
+    }>('/api/faceit/config'),
+
+  updateFaceitConfig: (payload: {
+    apiKey?: string;
+    clearApiKey?: boolean;
+    competitionType?: 'hub' | 'championship';
+    competitionId?: string;
+    autoPollEnabled?: boolean;
+    regenerateSecret?: boolean;
+  }) =>
+    request<{
+      hasApiKey: boolean;
+      apiKeyMasked: string;
+      webhookSecret: string;
+      webhookUrl: string;
+      competitionType: 'hub' | 'championship';
+      competitionId: string;
+      autoPollEnabled: boolean;
+      lastSyncAt: string | null;
+      lastError: string | null;
+      syncedCount: number;
+      recentEvents: { at: string; type: string; matchId?: string; message: string }[];
+    }>('/api/faceit/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  syncFaceitMatch: (payload: {
+    matchUrlOrId: string;
+    targetMatchId?: string;
+    autoCreatePlayers?: boolean;
+  }) =>
+    request<{
+      ok: boolean;
+      match: Match;
+      mapsCount: number;
+      playersCount: number;
+      pendingStats?: boolean;
+    }>('/api/faceit/sync-match', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  pollFaceitNow: () =>
+    request<{ ok: boolean; importedCount: number; lastSyncAt?: string; skipped?: boolean }>(
+      '/api/faceit/poll-now',
+      { method: 'POST' }
+    ),
+
+  testFaceitSync: (targetMatchId?: string) =>
+    request<{ ok: boolean; match: Match; mapsCount: number; playersCount: number }>(
+      '/api/faceit/test-sync',
+      {
+        method: 'POST',
+        body: JSON.stringify({ targetMatchId: targetMatchId || undefined }),
+      }
+    ),
 };

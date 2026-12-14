@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: pmt-bounty-hltv
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: node server/index.mjs
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ADMIN_USER
+        value: admin
+      - key: ADMIN_PASSWORD
+        value: school2026
+      - key: DATABASE_URL
+        sync: false
