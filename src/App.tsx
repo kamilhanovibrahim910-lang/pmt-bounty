@@ -149,7 +149,7 @@ export function App() {
   if (!data) {
     return (
       <div className="min-h-dvh bg-[#1b1f23] text-[#9aa5b1] flex items-center justify-center text-xs">
-        Загрузка статистики SCHOOL.HLTV...
+        Загрузка статистики BIL .hltv...
       </div>
     );
   }

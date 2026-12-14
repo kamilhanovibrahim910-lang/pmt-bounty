@@ -104,24 +104,19 @@ export const Layout: React.FC<LayoutProps> = ({ data, isAdmin, adminUsername, ch
             <Link
               to="/"
               className="flex items-center gap-2 shrink-0 group"
-              aria-label="SCHOOL.HLTV — На главную"
+              aria-label="BIL .hltv — На главную"
             >
-              <svg
-                width="30"
-                height="30"
-                viewBox="0 0 36 36"
-                fill="none"
-                aria-hidden="true"
-                className="shrink-0"
-              >
-                <rect x="2" y="2" width="32" height="32" rx="4" fill="#1b242e" stroke="#4a88c7" strokeWidth="2" />
-                <path d="M9 11H13V16H23V11H27V25H23V19.5H13V25H9V11Z" fill="#e4e8ec" />
-                <rect x="16" y="7" width="4" height="3" rx="1" fill="#e08a2e" />
-              </svg>
+              <img
+                src={`${import.meta.env.BASE_URL}images/bil-logo.png`}
+                alt="BIL .hltv"
+                width={36}
+                height={36}
+                className="w-9 h-9 rounded-full object-cover shrink-0 ring-1 ring-white/15 shadow-sm bg-white"
+              />
               <div className="leading-none">
                 <div className="font-display text-[19px] font-bold tracking-tight text-white flex items-center gap-1">
-                  <span>SCHOOL</span>
-                  <span className="text-[#5c9ce6]">.HLTV</span>
+                  <span>BIL</span>
+                  <span className="text-[#5c9ce6]">.hltv</span>
                 </div>
                 <div className="text-[10px] font-semibold tracking-wider uppercase text-[#9aa5b1]">
                   {data.settings.shortName}
@@ -351,16 +346,46 @@ export const Layout: React.FC<LayoutProps> = ({ data, isAdmin, adminUsername, ch
         )}
       </header>
 
-      {/* Main Content Container */}
-      <main id="main-content" className="flex-1 w-full max-w-[1180px] mx-auto px-3 sm:px-4 py-4">
-        {children}
-      </main>
+      <div className="flex-1 w-full max-w-[1540px] mx-auto px-2 sm:px-3 py-4 flex items-start justify-center gap-3 2xl:gap-4">
+        {/* Left Sticky Skyscraper Ad */}
+        <aside
+          aria-label="Реклама слева"
+          className="hidden xl:block shrink-0 w-[120px] min-[1400px]:w-[140px] 2xl:w-[160px] sticky top-[88px]"
+        >
+          <div className="rounded-[3px] overflow-hidden border border-[#2d353e] bg-[#161a1e] shadow-[0_4px_18px_rgba(0,0,0,0.45)]">
+            <img
+              src={`${import.meta.env.BASE_URL}images/side-ad.jpg`}
+              alt="Жәрмеңке — Жәрмеңкеде тост сатып алыңдар"
+              className="w-full h-auto block"
+            />
+          </div>
+        </aside>
+
+        {/* Main Content Container */}
+        <main id="main-content" className="min-w-0 flex-1 max-w-[1180px]">
+          {children}
+        </main>
+
+        {/* Right Sticky Skyscraper Ad */}
+        <aside
+          aria-label="Реклама справа"
+          className="hidden xl:block shrink-0 w-[120px] min-[1400px]:w-[140px] 2xl:w-[160px] sticky top-[88px]"
+        >
+          <div className="rounded-[3px] overflow-hidden border border-[#2d353e] bg-[#161a1e] shadow-[0_4px_18px_rgba(0,0,0,0.45)]">
+            <img
+              src={`${import.meta.env.BASE_URL}images/side-ad.jpg`}
+              alt="Жәрмеңке — Жәрмеңкеде тост сатып алыңдар"
+              className="w-full h-auto block"
+            />
+          </div>
+        </aside>
+      </div>
 
       {/* HLTV Compact Footer */}
       <footer className="bg-[#161a1e] border-t border-[#2d353e] mt-8 py-5 text-xs text-[#7d8a97]">
         <div className="max-w-[1180px] mx-auto px-3 sm:px-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div>
-            <span className="font-bold text-[#cfd6de]">SCHOOL.HLTV</span> — {data.settings.name} ({data.settings.location}). Contacts:{' '}
+            <span className="font-bold text-[#cfd6de]">BIL .hltv</span> — {data.settings.name} ({data.settings.location}). Contacts:{' '}
             <a
               href={`tel:${(data.settings.contacts || '+77711566873').replace(/\s+/g, '')}`}
               className="text-[#5c9ce6] hover:underline tabular-nums"
