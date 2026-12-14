@@ -2,7 +2,6 @@ import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   Search,
-  ShieldCheck,
   Menu,
   X,
   Trophy,
@@ -11,7 +10,6 @@ import {
   CheckCircle2,
   Users,
   Newspaper,
-  LogIn,
 } from 'lucide-react';
 import { TournamentData } from '../types';
 import { TeamCrest } from './TeamCrest';
@@ -32,7 +30,7 @@ const NAV_ITEMS = [
   { to: '/teams', label: 'Команды', icon: Users },
 ];
 
-export const Layout: React.FC<LayoutProps> = ({ data, isAdmin, adminUsername, children }) => {
+export const Layout: React.FC<LayoutProps> = ({ data, children }) => {
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -262,28 +260,6 @@ export const Layout: React.FC<LayoutProps> = ({ data, isAdmin, adminUsername, ch
               )}
             </div>
 
-            <Link
-              to="/admin"
-              className={`btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[3px] text-[12px] font-bold border transition-colors whitespace-nowrap ${
-                isAdmin
-                  ? 'bg-[#4ba83b]/20 border-[#4ba83b]/60 text-[#86e375] hover:bg-[#4ba83b]/30'
-                  : 'bg-[#4a88c7] border-[#5c9ce6] text-white hover:bg-[#5c9ce6]'
-              }`}
-            >
-              {isAdmin ? (
-                <>
-                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Админ: {adminUsername}</span>
-                  <span className="sm:hidden">Админ</span>
-                </>
-              ) : (
-                <>
-                  <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Админ вход</span>
-                </>
-              )}
-            </Link>
-
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
@@ -352,7 +328,10 @@ export const Layout: React.FC<LayoutProps> = ({ data, isAdmin, adminUsername, ch
           aria-label="Реклама слева"
           className="hidden xl:block shrink-0 w-[120px] min-[1400px]:w-[140px] 2xl:w-[160px] sticky top-[88px]"
         >
-          <div className="rounded-[3px] overflow-hidden border border-[#2d353e] bg-[#161a1e] shadow-[0_4px_18px_rgba(0,0,0,0.45)]">
+          <div className="rounded-[3px] overflow-hidden border border-[#343e4a] border-t-2 border-t-[#4a88c7] bg-[#1e252d] shadow-[0_6px_22px_rgba(0,0,0,0.5)]">
+            <div className="px-2 py-1 text-[9px] font-bold uppercase tracking-widest text-[#7e8b99] bg-[#242c35] border-b border-[#343e4a] text-center">
+              Реклама
+            </div>
             <img
               src={`${import.meta.env.BASE_URL}images/side-ad.jpg`}
               alt="Жәрмеңке — Жәрмеңкеде тост сатып алыңдар"
@@ -371,7 +350,10 @@ export const Layout: React.FC<LayoutProps> = ({ data, isAdmin, adminUsername, ch
           aria-label="Реклама справа"
           className="hidden xl:block shrink-0 w-[120px] min-[1400px]:w-[140px] 2xl:w-[160px] sticky top-[88px]"
         >
-          <div className="rounded-[3px] overflow-hidden border border-[#2d353e] bg-[#161a1e] shadow-[0_4px_18px_rgba(0,0,0,0.45)]">
+          <div className="rounded-[3px] overflow-hidden border border-[#343e4a] border-t-2 border-t-[#4a88c7] bg-[#1e252d] shadow-[0_6px_22px_rgba(0,0,0,0.5)]">
+            <div className="px-2 py-1 text-[9px] font-bold uppercase tracking-widest text-[#7e8b99] bg-[#242c35] border-b border-[#343e4a] text-center">
+              Реклама
+            </div>
             <img
               src={`${import.meta.env.BASE_URL}images/side-ad.jpg`}
               alt="Жәрмеңке — Жәрмеңкеде тост сатып алыңдар"
@@ -399,9 +381,6 @@ export const Layout: React.FC<LayoutProps> = ({ data, isAdmin, adminUsername, ch
             </Link>
             <Link to="/stats" className="hover:text-[#e4e8ec]">
               Рейтинг игроков 2.1
-            </Link>
-            <Link to="/admin" className="text-[#5c9ce6] hover:underline">
-              Админ-панель
             </Link>
           </div>
         </div>
